@@ -1,7 +1,32 @@
-# Auditly
+<p align="center"><img src="screens/auditly-icon.svg" width="96" height="96" alt="Auditly icon"></p>
+
+<h1 align="center">Auditly</h1>
+
+<p align="center"><b>App privacy and permission auditor.</b><br>A free Android app. No adverts, no tracking, no internet access.</p>
+
+<p align="center"><a href="https://torusapps.com/auditly/"><b>Download Auditly APK</b></a> &nbsp;·&nbsp; <a href="https://torusapps.com/apps/">All Torus apps</a> &nbsp;·&nbsp; <a href="https://torusapps.com/auditly/privacy/">Privacy policy</a></p>
+
+<p align="center"><img src="screens/auditly-1.webp" width="220" alt="Auditly screen 1"> <img src="screens/auditly-2.webp" width="220" alt="Auditly screen 2"> <img src="screens/auditly-3.webp" width="220" alt="Auditly screen 3"></p>
+
+## About Auditly
 
 Auditly audits every app on your Android phone: a privacy grade for each app and a score for the phone, every permission in plain English, trackers found inside apps, special access, a timeline of changes and a step-by-step Fix it list. No internet access, no adverts, no account.
 
-Website: https://customgpter.github.io/auditly/
+## Download the Auditly APK
 
-Download: https://github.com/CustomGPTer/auditly/releases/latest/download/Auditly.apk
+- **Official download:** [torusapps.com/auditly](https://torusapps.com/auditly/), with the app's screens, release notes and privacy X-ray.
+- **From GitHub:** the APK is attached to each release on the [Releases page](https://github.com/CustomGPTer/auditly/releases).
+- **Needs:** Android 10 or later. **Works on:** phones, tablets, foldables.
+- **Updates:** the free [Torus Apps](https://torusapps.com/torusapps/) app installs every Torus app and keeps them up to date.
+
+## Privacy
+
+| Adverts | Trackers | Internet access |
+| :---: | :---: | :---: |
+| None | None | No |
+
+Full details: [privacy policy](https://torusapps.com/auditly/privacy/) and [terms of use](https://torusapps.com/auditly/terms/).
+
+---
+
+Auditly is developed by Jonathan Jackson and is one of the free Android apps at [Torus Apps](https://torusapps.com/), all with no adverts and no tracking. Questions: [hello@torusapps.com](mailto:hello@torusapps.com).
