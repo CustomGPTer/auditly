@@ -1,8 +1,12 @@
-Auditly 1.0.2
+Auditly 1.0.3
 
-New
-- Auditly is now open source under the GNU GPL version 3. Anyone can read the code, check what it does and build it themselves: github.com/CustomGPTer/auditly
-- Settings > About has an "Open source (GPL-3.0)" row that opens the source code and licence, and a credit line.
-- Each release is now checked automatically against the published source, file for file.
+- App lock is now watertight: nothing behind it can be tapped, read out or reached with Back. Turning or folding the phone no longer asks for your fingerprint again.
+- Tracker results are more accurate: small Google helper code is no longer counted as AdMob or Firebase Analytics, and an app whose code can't be read is marked not checked instead of clean. Your apps are checked again once after this update, so some grades may go up.
+- The lists refresh by themselves after you uninstall an app or change a permission.
+- Fix it counts skipped items properly and no longer suggests switching off the keyboard you use.
+- Fixed crashes when copying a very long manifest. Share now sends long ones as a file.
+- When many apps change at once, every one is mentioned, riskiest first.
+- Apps from Torus Apps show as coming from a store, and a frozen app is no longer treated as hiding its icon.
+- The welcome screens finish in one tap, and every screen fits small phones and large text.
 
-Nothing else has changed. Install over your current Auditly to keep everything.
+Installs over the earlier version and keeps everything.
