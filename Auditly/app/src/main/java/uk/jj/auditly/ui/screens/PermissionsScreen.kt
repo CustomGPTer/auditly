@@ -73,7 +73,7 @@ fun PermissionsScreen(state: ScanState, defaultScope: Scope, onOpenPermission: (
     val r = state.result
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
-    var scope by rememberSaveable { mutableStateOf(defaultScope) }
+    var scope by rememberSaveable(defaultScope) { mutableStateOf(defaultScope) }
     var kind by rememberSaveable { mutableStateOf(KindFilter.ALL) }
     var expanded by rememberSaveable { mutableStateOf(initialExpanded) }
     val stats = remember(r, scope, kind) { r?.permStats(scope, kind.kinds) ?: emptyList() }

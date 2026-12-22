@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.VpnService
+import android.os.Build
 import android.provider.Settings
 import android.provider.Telephony
 import android.telecom.TelecomManager
@@ -42,7 +43,7 @@ data class SpecialReport(
         if (pkg in accessibilityOn) add(SpecialPower.ACCESSIBILITY)
         if (pkg in deviceAdmins) add(SpecialPower.DEVICE_ADMIN)
         if (notificationReadersOn?.contains(pkg) == true) add(SpecialPower.NOTIFICATIONS)
-        if (pkg in keyboardsOn && pkg != defaultKeyboardPkg) add(SpecialPower.KEYBOARD)
+        if (pkg in keyboardsOn && defaultKeyboardPkg != null && pkg != defaultKeyboardPkg) add(SpecialPower.KEYBOARD)
         if (pkg == defaultKeyboardPkg) add(SpecialPower.DEFAULT_KEYBOARD)
         if (pkg == defaultSms) add(SpecialPower.DEFAULT_SMS)
         if (pkg == defaultDialer) add(SpecialPower.DEFAULT_DIALER)
@@ -85,7 +86,8 @@ class DeviceSpecialSource(context: Context) : SpecialSource {
         val vpn = runCatching { pm.queryIntentServices(Intent(VpnService.SERVICE_INTERFACE), 0).map { it.serviceInfo.packageName } }.getOrDefault(emptyList())
         val imm = ctx.getSystemService(InputMethodManager::class.java)
         val kbOn = runCatching { imm.enabledInputMethodList.map { it.packageName } }.getOrDefault(emptyList())
-        val kbDefault = runCatching { Settings.Secure.getString(ctx.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)?.substringBefore('/') }.getOrNull()
+        val kbDefault = runCatching { Settings.Secure.getString(ctx.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)?.substringBefore('/') }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: runCatching { if (Build.VERSION.SDK_INT >= 34) imm.currentInputMethodInfo?.packageName else null }.getOrNull()
         val sms = runCatching { Telephony.Sms.getDefaultSmsPackage(ctx) }.getOrNull()
         val dialer = runCatching { ctx.getSystemService(TelecomManager::class.java)?.defaultDialerPackage }.getOrNull()
         val home = runCatching { pm.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName }.getOrNull()

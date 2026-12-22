@@ -97,15 +97,24 @@ object TrackerCatalog {
     )
     val byId: Map<String, TrackerSig> = all.associateBy { it.id }
 
-    /** Prefix (with trailing dot) → id, longest first so the most specific wins. */
-    private val prefixes: List<Pair<String, String>> =
-        all.flatMap { s -> s.prefixes.map { "$it." to s.id } }.sortedByDescending { it.first.length }
+    /** Goes up whenever the list or the matching changes, so apps already checked are checked again. */
+    const val RULES = 2
+
+    /**
+     * Small helper code that shares a tracker's package name but isn't the tracker: reading or clearing the
+     * phone's advertising ID, and the switch Google's push messages use to look for Analytics.
+     */
+    private val notTrackers = listOf("com.google.android.gms.ads.identifier", "com.google.firebase.analytics.connector")
+
+    /** Prefix (with trailing dot) → id, longest first so the most specific wins. No id means it isn't a tracker. */
+    private val prefixes: List<Pair<String, String?>> =
+        (all.flatMap { s -> s.prefixes.map { "$it." to s.id } } + notTrackers.map { "$it." to null }).sortedByDescending { it.first.length }
 
     /** Which trackers a set of dotted class names contains. */
     fun match(classNames: Sequence<String>): Set<String> {
         val found = HashSet<String>()
         for (c in classNames) {
-            for ((p, id) in prefixes) if (c.startsWith(p)) { found += id; break }
+            for ((p, id) in prefixes) if (c.startsWith(p)) { if (id != null) found += id; break }
         }
         return found
     }
@@ -113,25 +122,30 @@ object TrackerCatalog {
 
 /** Finds tracker code inside an app, offline. */
 fun interface TrackerSource {
-    suspend fun trackers(app: AppEntry): Set<String>
+    /** The trackers found, or null when the app's code couldn't be read, which is not the same as finding none. */
+    suspend fun trackers(app: AppEntry): Set<String>?
 }
 
 private val dexName = Regex("classes\\d*\\.dex")
 
 /** Reads the class names straight out of each classes*.dex inside the app's package files. */
 class DexTrackerScanner : TrackerSource {
-    override suspend fun trackers(app: AppEntry): Set<String> = withContext(Dispatchers.IO) {
+    override suspend fun trackers(app: AppEntry): Set<String>? = withContext(Dispatchers.IO) {
         val files = listOfNotNull(app.sourceDir) + app.splitDirs
+        if (files.isEmpty()) return@withContext null
         val out = HashSet<String>()
-        for (f in files) runCatching {
-            ZipFile(f).use { zip ->
-                zip.entries().asSequence().filter { dexName.matches(it.name) && it.size in 1..120_000_000 }.forEach { e ->
-                    val bytes = zip.getInputStream(e).use { it.readBytes() }
-                    out += TrackerCatalog.match(DexReader.classNames(bytes))
+        val allRead = files.all { f ->
+            runCatching {
+                ZipFile(f).use { zip ->
+                    zip.entries().asSequence().filter { dexName.matches(it.name) }.forEach { e ->
+                        require(e.size <= 120_000_000) { "Too large to read" }
+                        val bytes = zip.getInputStream(e).use { it.readBytes() }
+                        out += TrackerCatalog.match(DexReader.classNames(bytes))
+                    }
                 }
-            }
+            }.isSuccess
         }
-        out
+        if (allRead) out else null
     }
 }
 

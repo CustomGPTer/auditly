@@ -84,6 +84,9 @@ private val timeFmt = SimpleDateFormat("HH:mm", Locale.UK)
 fun fmtDate(ms: Long): String = if (ms <= 0) "Unknown" else dateFmt.format(Date(ms))
 fun fmtMonth(ms: Long): String = if (ms <= 0) "Unknown" else monthFmt.format(Date(ms))
 fun fmtTime(ms: Long): String = timeFmt.format(Date(ms))
+/** Just the time for today; the day as well for anything older. */
+fun fmtWhen(ms: Long, now: Long = System.currentTimeMillis()): String =
+    if (fmtDate(ms) == fmtDate(now)) fmtTime(ms) else SimpleDateFormat("d MMM", Locale.UK).format(Date(ms)) + ", " + fmtTime(ms)
 
 fun fmtSize(b: Long): String = when {
     b >= 1L shl 30 -> String.format(Locale.UK, "%.1f GB", b / (1L shl 30).toDouble())

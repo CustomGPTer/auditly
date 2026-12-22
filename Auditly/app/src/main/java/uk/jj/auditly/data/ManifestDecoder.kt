@@ -139,7 +139,7 @@ object ManifestDecoder {
     private fun complex(data: Int): Float {
         val mantissa = (data and (0xffffff shl 8)).toFloat()
         val radix = (data shr 4) and 3
-        val mult = floatArrayOf(1f / (1 shl 8), 1f / (1 shl 15), 1f / (1 shl 23), 1f / (1 shl 31))
+        val mult = floatArrayOf(1f / (1 shl 8), 1f / (1 shl 15), 1f / (1 shl 23), 1f / (1L shl 31))
         return mantissa * mult[radix]
     }
 

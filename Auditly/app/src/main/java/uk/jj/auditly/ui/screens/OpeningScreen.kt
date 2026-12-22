@@ -3,6 +3,8 @@
 // Forks must keep the torusapps.com credit. See NOTICE.
 package uk.jj.auditly.ui.screens
 
+import androidx.compose.ui.unit.Density
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -50,6 +52,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -58,6 +61,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uk.jj.auditly.data.ScanState
+import uk.jj.auditly.ui.components.FitText
 import uk.jj.auditly.ui.components.LocalIcons
 import uk.jj.auditly.ui.theme.Manrope
 import kotlin.math.PI
@@ -104,7 +108,9 @@ fun OpeningScreen(
         }
     }
     val icons = LocalIcons.current
-    val density = LocalDensity.current
+    // A splash, not reading matter: very large text settings would push the name off a small screen.
+    val real = LocalDensity.current
+    val density = Density(real.density, real.fontScale.coerceAtMost(if (LocalConfiguration.current.screenWidthDp < 360) 1f else 1.15f))
     val iconPx = with(density) { 30.dp.roundToPx() }
     val bitmaps: List<ImageBitmap?> by produceState(List(blips.size) { null as ImageBitmap? }, packages) {
         value = packages.take(blips.size).map { icons.icon(it, iconPx) } + List((blips.size - packages.size).coerceAtLeast(0)) { null }
@@ -112,15 +118,19 @@ fun OpeningScreen(
     val t = frozenProgress ?: progress.value
     val exit = ease(seg(t, 0.92f, 1f))
 
-    BoxWithConstraints(
+    CompositionLocalProvider(LocalDensity provides density) { BoxWithConstraints(
         Modifier.fillMaxSize().background(Night)
             .clickable(remember { MutableInteractionSource() }, indication = null) { onDone() }
             .graphicsLayer { alpha = 1f - exit; scaleX = 1f + 0.06f * exit; scaleY = 1f + 0.06f * exit }
     ) {
         val w = constraints.maxWidth.toFloat()
         val h = constraints.maxHeight.toFloat()
-        val cy = h * 0.40f
-        val r = min(w, h) * 0.40f
+        // Leave room for the name, the line under it, the three labels and the scan status, then fit the radar above.
+        val below = with(density) { 36.dp.toPx() + 60.sp.toPx() + 6.dp.toPx() + 21.sp.toPx() + 18.dp.toPx() + 30.sp.toPx() + 24.dp.toPx() + 90.dp.toPx() }
+        val room = h - below
+        val r = min(min(w, h) * 0.40f, room * 0.47f).coerceAtLeast(with(density) { 44.dp.toPx() })
+        val cy = min(h * 0.40f, room - r).coerceAtLeast(r)
+        val labels = room >= with(density) { 80.dp.toPx() }
 
         Canvas(Modifier.fillMaxSize()) { drawRadar(t, Offset(w / 2, cy), r, bitmaps, iconPx) }
 
@@ -140,18 +150,18 @@ fun OpeningScreen(
             }
             Spacer(Modifier.height(6.dp))
             val tag = ease(seg(t, 0.68f, 0.80f))
-            Text(
+            FitText(
                 "Every app. Every permission. In plain English.",
-                style = TextStyle(fontFamily = Manrope, fontWeight = FontWeight.Medium, fontSize = 15.sp),
-                color = Soft, modifier = Modifier.graphicsLayer { alpha = tag; translationY = (1 - tag) * 18f }
+                TextStyle(fontFamily = Manrope, fontWeight = FontWeight.Medium, fontSize = 15.sp),
+                Soft, Modifier.padding(horizontal = 16.dp).graphicsLayer { alpha = tag; translationY = (1 - tag) * 18f }
             )
             Spacer(Modifier.height(18.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (labels) Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("On-device", "No internet", "No tracking").forEachIndexed { i, s ->
                     val k = ease(seg(t, 0.74f + i * 0.03f, 0.84f + i * 0.03f))
                     Text(
                         s, style = TextStyle(fontFamily = Manrope, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, letterSpacing = 0.4.sp),
-                        color = Teal,
+                        color = Teal, maxLines = 1,
                         modifier = Modifier.graphicsLayer { alpha = k; scaleX = 0.9f + 0.1f * k; scaleY = 0.9f + 0.1f * k }
                             .clip(RoundedCornerShape(50)).background(Teal.copy(alpha = 0.12f)).padding(horizontal = 12.dp, vertical = 6.dp)
                     )
@@ -181,7 +191,7 @@ fun OpeningScreen(
                 drawRoundRect(Brush.horizontalGradient(listOf(Teal, Cyan)), size = Size(size.width * frac, size.height), cornerRadius = androidx.compose.ui.geometry.CornerRadius(4f, 4f))
             }
         }
-    }
+    } }
 }
 
 private fun DrawScope.drawRadar(t: Float, c: Offset, r: Float, icons: List<ImageBitmap?>, iconPx: Int) {

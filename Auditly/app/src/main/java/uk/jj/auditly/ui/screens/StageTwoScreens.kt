@@ -168,7 +168,7 @@ private fun EventRow(e: ChangeEvent, r: ScanResult?, modifier: Modifier, onClick
                     Text(if (e.type == ChangeType.BASELINE) "Watcher started" else e.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     if (e.risky) { Spacer(Modifier.width(6.dp)); Pill("Risky", Auditly.colors.danger, filled = true) }
                 }
-                Text(AlertNotifier.describe(e, defOf), style = MaterialTheme.typography.bodySmall, color = Auditly.colors.muted, maxLines = 3)
+                Text(AlertNotifier.describe(e, defOf), style = MaterialTheme.typography.bodySmall, color = Auditly.colors.muted, maxLines = 5, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.width(8.dp))
             Text(fmtTime(e.at), style = MaterialTheme.typography.labelSmall, color = Auditly.colors.muted)

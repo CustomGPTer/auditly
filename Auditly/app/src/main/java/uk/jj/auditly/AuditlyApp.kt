@@ -22,6 +22,7 @@ import uk.jj.auditly.data.DeviceUsage
 class AuditlyApp : Application() {
     lateinit var model: AuditlyModel
         private set
+    val lock = LockKeeper()
 
     override fun onCreate() {
         super.onCreate()

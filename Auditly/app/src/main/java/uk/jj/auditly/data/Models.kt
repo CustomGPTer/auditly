@@ -79,6 +79,8 @@ data class AppEntry(
     val debugSigned: Boolean = false,
 ) {
     val isUser: Boolean get() = !isSystem
+    /** Apps whose code is searched for trackers: yours, and built-in ones that have been updated since. */
+    val trackersWanted: Boolean get() = isUser || isUpdatedSystem
     val grantedNames: Set<String> by lazy { requested.filter { it.granted }.mapTo(HashSet()) { it.name } }
     val requestedNames: Set<String> by lazy { requested.mapTo(HashSet()) { it.name } }
 }

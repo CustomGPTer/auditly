@@ -107,7 +107,10 @@ class AlertNotifier(context: Context) : ChangeNotifier {
         val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN, "timeline").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val nm = NotificationManagerCompat.from(ctx)
-        pick.groupBy { it.pkg }.entries.take(6).forEachIndexed { i, (pkg, list) ->
+        // Risky ones first. Beyond six, the rest share one alert so nothing goes unmentioned.
+        val byApp = pick.groupBy { it.pkg }.entries.sortedByDescending { (_, l) -> l.count { it.risky } }
+        val single = if (byApp.size > MOST) byApp.take(MOST - 1) else byApp
+        single.forEach { (pkg, list) ->
             val risky = list.any { it.risky }
             val title = list.first().label
             val text = list.joinToString(" · ") { describe(it, defOf) }
@@ -120,13 +123,32 @@ class AlertNotifier(context: Context) : ChangeNotifier {
                 .setPriority(if (risky) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW)
                 .setGroup("auditly_changes")
                 .build()
-            runCatching { nm.notify(pkg.hashCode() + i, n) }
+            // One alert per app: a newer one replaces what the last one said.
+            runCatching { nm.notify(pkg, CHANGE_ID, n) }
+        }
+        val rest = byApp.drop(single.size)
+        if (rest.isNotEmpty()) {
+            val risky = rest.count { (_, l) -> l.any { it.risky } }
+            val names = rest.joinToString(", ") { (_, l) -> l.first().label }
+            val n = NotificationCompat.Builder(ctx, if (risky > 0) CH_RISKY else CH_OTHER)
+                .setSmallIcon(R.drawable.ic_stat_auditly)
+                .setContentTitle("${rest.size} more apps changed" + if (risky > 0) ", $risky risky" else "")
+                .setContentText(names)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(names))
+                .setContentIntent(open).setAutoCancel(true)
+                .setPriority(if (risky > 0) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW)
+                .setGroup("auditly_changes")
+                .build()
+            runCatching { nm.notify(MORE_ID, n) }
         }
     }
 
     companion object {
         const val CH_RISKY = "risky_changes"
         const val CH_OTHER = "other_changes"
+        private const val MOST = 6
+        private const val CHANGE_ID = 1
+        private const val MORE_ID = 2
 
         fun describe(e: ChangeEvent, defOf: (String) -> PermDef): String {
             fun names() = e.items.take(3).joinToString(", ") { defOf(it).label.lowercase() } + if (e.items.size > 3) " and ${e.items.size - 3} more" else ""

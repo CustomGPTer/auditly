@@ -8,6 +8,8 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
+import uk.jj.auditly.data.TrackerCheck
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -100,10 +102,11 @@ fun AppDetailScreen(
         return
     }
     var tab by rememberSaveable { mutableStateOf(DetailTab.PERMISSIONS) }
-    var certs by remember { mutableStateOf<List<CertInfo>?>(null) }
-    var comps by remember { mutableStateOf<List<ComponentRow>?>(null) }
-    var manifest by remember { mutableStateOf<Result<List<String>>?>(null) }
-    LaunchedEffect(tab) {
+    // Read again if the app is updated while this page is open.
+    var certs by remember(app.versionCode, app.lastUpdate) { mutableStateOf<List<CertInfo>?>(null) }
+    var comps by remember(app.versionCode, app.lastUpdate) { mutableStateOf<List<ComponentRow>?>(null) }
+    var manifest by remember(app.versionCode, app.lastUpdate) { mutableStateOf<Result<List<String>>?>(null) }
+    LaunchedEffect(tab, app.versionCode, app.lastUpdate) {
         when (tab) {
             DetailTab.DETAILS -> if (certs == null) certs = details.certificates(pkg)
             DetailTab.COMPONENTS -> if (comps == null) comps = details.components(pkg)
@@ -137,7 +140,7 @@ fun AppDetailScreen(
                 DetailTab.TRACKERS -> trackersTab(audit)
                 DetailTab.DETAILS -> item { DetailsTab(r, app, certs) }
                 DetailTab.COMPONENTS -> componentsTab(comps)
-                DetailTab.MANIFEST -> manifestTab(manifest)
+                DetailTab.MANIFEST -> manifestTab(app.packageName, manifest)
             }
         }
         }
@@ -154,7 +157,7 @@ private fun Header(r: ScanResult, a: AppEntry, au: AppAudit?) {
         }
         Text(a.label, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Pill(a.source.short, MaterialTheme.colorScheme.secondary, icon = sourceIcon(a.source))
             if (a.versionName.isNotBlank()) Pill("v${a.versionName.take(18)}", Auditly.colors.muted)
             Pill("Targets ${androidName(a.targetSdk)}", if (a.targetSdk in 1..22) Auditly.colors.danger else Auditly.colors.muted)
@@ -177,11 +180,16 @@ private fun GradeCard(r: ScanResult, a: AppEntry, au: AppAudit) {
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Text(au.grade.label, style = MaterialTheme.typography.titleLarge, color = gradeColor(au.grade))
-                Text(au.grade.blurb, style = MaterialTheme.typography.bodySmall, color = Auditly.colors.muted)
+                Text(au.summary, style = MaterialTheme.typography.bodySmall, color = Auditly.colors.muted)
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Pill("${r.sensitiveGranted(a)} sensitive on", Auditly.colors.warning)
-                    Pill(if (!au.trackersChecked) "Trackers…" else "${au.trackers.size} tracker${if (au.trackers.size == 1) "" else "s"}", MaterialTheme.colorScheme.tertiary)
+                    when (au.trackerCheck) {
+                        TrackerCheck.PENDING -> Pill("Trackers…", MaterialTheme.colorScheme.tertiary)
+                        TrackerCheck.CHECKED -> Pill("${au.trackers.size} tracker${if (au.trackers.size == 1) "" else "s"}", MaterialTheme.colorScheme.tertiary)
+                        TrackerCheck.UNREADABLE -> Pill("Trackers ?", Auditly.colors.muted)
+                        TrackerCheck.BUILT_IN -> {}
+                    }
                 }
             }
         }
@@ -214,6 +222,8 @@ private fun GradeCard(r: ScanResult, a: AppEntry, au: AppAudit) {
 }
 
 private fun LazyListScope.trackersTab(au: AppAudit?) {
+    if (au?.trackerCheck == TrackerCheck.BUILT_IN) { item { EmptyState(Icons.Rounded.PhoneAndroid, "Part of the phone", "Auditly checks the code of apps you installed, and of built-in apps once they've been updated. This one came with the phone and hasn't been.") }; return }
+    if (au?.trackerCheck == TrackerCheck.UNREADABLE) { item { EmptyState(Icons.Rounded.SearchOff, "Couldn't check this app", "Auditly couldn't read this app's code, so it can't say whether it contains trackers. It tries again at the next audit.") }; return }
     if (au == null || !au.trackersChecked) { item { ShimmerRow() }; item { Text("Checking this app's code for trackers…", style = MaterialTheme.typography.bodySmall, color = Auditly.colors.muted, modifier = Modifier.padding(20.dp)) }; return }
     item {
         Text(
@@ -280,9 +290,9 @@ private fun ago(ms: Long): String = when {
 
 @Composable
 private fun MiniStat(n: Int, label: String, c: Color, modifier: Modifier) {
-    AuditCard(modifier, padding = PaddingValues(vertical = 12.dp, horizontal = 12.dp)) {
+    AuditCard(modifier, padding = PaddingValues(vertical = 12.dp, horizontal = 9.dp)) {
         CountUp(n, MaterialTheme.typography.headlineSmall, c)
-        Text(label, style = MaterialTheme.typography.labelMedium, color = Auditly.colors.muted)
+        FitText(label, MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.sp), Auditly.colors.muted, min = 6.sp)
     }
 }
 
@@ -307,14 +317,16 @@ private fun Actions(a: AppEntry, power: PowerActions?) {
 @Composable
 private fun ActionButton(icon: ImageVector, label: String, modifier: Modifier, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) {
     val c = if (danger) Auditly.colors.danger else MaterialTheme.colorScheme.primary
+    // Room for two lines, so every button in the row is the same height at any text size.
+    val tall = with(androidx.compose.ui.platform.LocalDensity.current) { 46.dp + 30.sp.toDp() }
     Column(
-        modifier.graphicsLayer { alpha = if (enabled) 1f else 0.4f }.clip(RoundedCornerShape(18.dp)).background(c.copy(alpha = 0.12f))
-            .clickable(enabled = enabled, onClick = onClick).padding(vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        modifier.height(tall).graphicsLayer { alpha = if (enabled) 1f else 0.4f }.clip(RoundedCornerShape(18.dp)).background(c.copy(alpha = 0.12f))
+            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
     ) {
         Icon(icon, null, tint = c, modifier = Modifier.size(22.dp))
         Spacer(Modifier.height(4.dp))
-        Text(label, style = MaterialTheme.typography.labelMedium, color = c, maxLines = 1)
+        FitText(label, MaterialTheme.typography.labelMedium, c, maxLines = if (' ' in label) 2 else 1, align = TextAlign.Center)
     }
 }
 
@@ -498,18 +510,33 @@ private fun LazyListScope.componentsTab(comps: List<ComponentRow>?) {
     }
 }
 
-private fun LazyListScope.manifestTab(m: Result<List<String>>?) {
+private fun LazyListScope.manifestTab(name: String, m: Result<List<String>>?) {
     if (m == null) { item { ShimmerRow() }; return }
     m.onFailure { e -> item { EmptyState(Icons.Rounded.Code, "Manifest unavailable", e.message ?: "Android would not let Auditly read this app's package file.") } }
     m.onSuccess { lines ->
-        item { ManifestToolbar(lines) }
+        item { ManifestToolbar(name, lines) }
         item { Text("Swipe sideways to see long lines.", style = MaterialTheme.typography.bodySmall, color = Auditly.colors.muted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)) }
         itemsIndexed(lines, key = { i, _ -> "m$i" }) { i, l -> ManifestLine(i + 1, l) }
     }
 }
 
+/** Longest text handed over directly. Android stops an app that passes much more than this at once. */
+private const val PLAIN_TEXT_MAX = 100_000
+
+/** Short manifests go as text; long ones as an .xml file, which any app that takes files can open. */
+suspend fun shareManifest(ctx: android.content.Context, name: String, text: String): Intent {
+    if (text.length <= PLAIN_TEXT_MAX) return Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+    val uri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val dir = java.io.File(ctx.cacheDir, "manifests").apply { deleteRecursively(); mkdirs() }
+        val f = java.io.File(dir, name.replace(Regex("[^A-Za-z0-9._-]"), "_") + "-AndroidManifest.xml").apply { writeText(text) }
+        androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+    }
+    return Intent(Intent.ACTION_SEND).setType("text/xml").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        .apply { clipData = ClipData.newRawUri("AndroidManifest.xml", uri) }
+}
+
 @Composable
-private fun ManifestToolbar(lines: List<String>) {
+private fun ManifestToolbar(name: String, lines: List<String>) {
     val ctx = LocalContext.current
     val clip = LocalClipboard.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -517,12 +544,18 @@ private fun ManifestToolbar(lines: List<String>) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("${lines.size} lines", style = MaterialTheme.typography.labelLarge, color = Auditly.colors.muted, modifier = Modifier.weight(1f))
         ChoiceChip("Copy", false, {
-            scope.launch { clip.setClipEntry(androidx.compose.ui.platform.ClipEntry(ClipData.newPlainText("AndroidManifest.xml", text))) }
-            Toast.makeText(ctx, "Manifest copied", Toast.LENGTH_SHORT).show()
+            // Android's clipboard can't hold a very long text; trying would close the app.
+            if (text.length > PLAIN_TEXT_MAX) Toast.makeText(ctx, "Too long to copy. Use Share to send it as a file.", Toast.LENGTH_LONG).show()
+            else scope.launch {
+                val ok = runCatching { clip.setClipEntry(androidx.compose.ui.platform.ClipEntry(ClipData.newPlainText("AndroidManifest.xml", text))) }.isSuccess
+                Toast.makeText(ctx, if (ok) "Manifest copied" else "Couldn't copy it. Use Share instead.", Toast.LENGTH_SHORT).show()
+            }
         }, icon = Icons.Rounded.ContentCopy)
         ChoiceChip("Share", false, {
-            if (text.length > 400_000) Toast.makeText(ctx, "Too large to share. Use Copy instead.", Toast.LENGTH_SHORT).show()
-            else runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share manifest")) }
+            scope.launch {
+                val ok = runCatching { ctx.startActivity(Intent.createChooser(shareManifest(ctx, name, text), "Share manifest")) }.isSuccess
+                if (!ok) Toast.makeText(ctx, "Couldn't share it", Toast.LENGTH_SHORT).show()
+            }
         }, icon = Icons.Rounded.Share)
     }
 }

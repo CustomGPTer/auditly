@@ -112,7 +112,7 @@ object FakeData {
 
     val source = AppSource { onProgress -> onProgress(apps.size, apps.size); result }
 
-    val trackers: Map<String, Set<String>> = mapOf(
+    private val withTrackers: Map<String, Set<String>> = mapOf(
         "com.chatterbox.app" to setOf("fb_analytics", "firebase_analytics", "appsflyer", "crashlytics"),
         "com.pulse.social" to setOf("fb_ads", "admob", "adjust", "smartlook", "firebase_analytics"),
         "com.supertorch.flashlight" to setOf("admob", "unity_ads", "startapp", "flurry"),
@@ -125,6 +125,8 @@ object FakeData {
         "com.snapframe.editor" to setOf("admob"),
         "com.northgate.banking" to setOf("crashlytics"),
     )
+    /** Every one of the person's apps has been checked; most came back clean. */
+    val trackers: Map<String, Set<String>> = apps.filter { it.isUser }.associate { it.packageName to withTrackers[it.packageName].orEmpty() }
     val trackerSource = TrackerSource { a -> trackers[a.packageName].orEmpty() }
 
     val special = SpecialReport(

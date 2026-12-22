@@ -4,6 +4,7 @@
 package uk.jj.auditly.ui.components
 
 import android.provider.Settings
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -68,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import uk.jj.auditly.data.IconProvider
 import uk.jj.auditly.data.InstallSource
@@ -137,6 +139,18 @@ fun protectionColor(p: Protection): Color = when (p) {
     Protection.SIGNATURE, Protection.INTERNAL -> Auditly.colors.info
     Protection.NORMAL -> Auditly.colors.safe
     Protection.UNKNOWN -> Auditly.colors.muted
+}
+
+/** Text that shrinks a little when it has to, instead of being cut off or splitting a word. */
+@Composable
+fun FitText(
+    text: String, style: androidx.compose.ui.text.TextStyle, color: Color, modifier: Modifier = Modifier, maxLines: Int = 1,
+    align: androidx.compose.ui.text.style.TextAlign? = null, min: androidx.compose.ui.unit.TextUnit = 8.sp,
+) {
+    Text(
+        text, modifier, color = color, style = style.copy(lineHeight = 1.25.em), textAlign = align, maxLines = maxLines, softWrap = maxLines > 1, overflow = TextOverflow.Ellipsis,
+        autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = min, maxFontSize = style.fontSize, stepSize = 0.25.sp),
+    )
 }
 
 /** Small rounded label. */
@@ -332,7 +346,7 @@ fun GradeBadge(grade: uk.jj.auditly.data.Grade?, size: Dp = 40.dp, modifier: Mod
             .border(1.dp, c.copy(alpha = 0.45f), RoundedCornerShape(size * 0.3f)),
         contentAlignment = Alignment.Center
     ) {
-        Text(grade?.name ?: "·", color = c, style = MaterialTheme.typography.titleLarge.copy(fontSize = (size.value * 0.48f).sp, fontWeight = FontWeight.ExtraBold))
+        Text(grade?.name ?: "·", color = c, style = MaterialTheme.typography.titleLarge.copy(fontSize = with(LocalDensity.current) { (size * 0.48f).toSp() }, fontWeight = FontWeight.ExtraBold))
     }
 }
 
@@ -359,9 +373,11 @@ fun ScoreRing(score: Int?, size: Dp, stroke: Dp = 10.dp, modifier: Modifier = Mo
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(if (score == null) "—" else (anim.value * 100).roundToInt().toString(),
-                style = MaterialTheme.typography.displaySmall.copy(fontSize = (size.value * 0.30f).sp, fontWeight = FontWeight.ExtraBold),
+                style = MaterialTheme.typography.displaySmall.copy(fontSize = with(LocalDensity.current) { (size * 0.30f).toSp() }, fontWeight = FontWeight.ExtraBold),
                 color = if (onDark) Color.White else MaterialTheme.colorScheme.onSurface)
-            Text(label ?: g?.label ?: "Checking", style = MaterialTheme.typography.labelMedium.copy(fontSize = (size.value * 0.085f).coerceAtLeast(10f).sp), color = c)
+            // Kept to the gap inside the ring, whatever text size the phone is set to.
+            FitText(label ?: g?.label ?: "Checking", MaterialTheme.typography.labelMedium.copy(fontSize = with(LocalDensity.current) { (size * 0.085f).coerceAtLeast(10.dp).toSp() }), c,
+                Modifier.widthIn(max = size * 0.56f), align = androidx.compose.ui.text.style.TextAlign.Center, min = 6.sp)
         }
     }
 }

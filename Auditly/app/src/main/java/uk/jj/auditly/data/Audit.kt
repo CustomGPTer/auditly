@@ -6,7 +6,7 @@ package uk.jj.auditly.data
 import android.content.pm.ApplicationInfo
 
 enum class Grade(val label: String, val blurb: String) {
-    A("Excellent", "Asks for very little and has no tracking code found."),
+    A("Excellent", "Asks for very little."),
     B("Good", "Some access, nothing worrying."),
     C("Fair", "Worth a look: a few things could be tightened."),
     D("Poor", "Holds a lot of sensitive access or tracking."),
@@ -37,6 +37,9 @@ data class Reason(
     val severity: Severity get() = when { points >= 10 -> Severity.HIGH; points >= 5 -> Severity.MEDIUM; else -> Severity.LOW }
 }
 
+/** How far the tracker check got for one app. */
+enum class TrackerCheck { PENDING, CHECKED, UNREADABLE, BUILT_IN }
+
 data class AppAudit(
     val pkg: String,
     val score: Int,
@@ -44,8 +47,18 @@ data class AppAudit(
     val reasons: List<Reason>,
     val trackers: List<TrackerSig>,
     val powers: List<SpecialPower>,
-    val trackersChecked: Boolean,
+    val trackerCheck: TrackerCheck,
 ) {
+    val trackersChecked: Boolean get() = trackerCheck == TrackerCheck.CHECKED
+
+    /** The grade in a sentence, true to what was found in this app. */
+    val summary: String get() = when {
+        grade != Grade.A || !trackersChecked -> grade.blurb
+        trackers.isEmpty() -> "Asks for very little, and no known tracking code was found."
+        trackers.size == 1 -> "Asks for very little, but has 1 known tracker in its code."
+        else -> "Asks for very little, but has ${trackers.size} known trackers in its code."
+    }
+
     val misfits: List<Reason> get() = reasons.filter { it.kind == ReasonKind.MISFIT }
 }
 
@@ -113,7 +126,7 @@ object Auditor {
         return null
     }
 
-    fun auditApp(r: ScanResult, a: AppEntry, trackers: Set<String>?, special: SpecialReport): AppAudit {
+    fun auditApp(r: ScanResult, a: AppEntry, trackers: Set<String>?, special: SpecialReport, trackersComplete: Boolean = false): AppAudit {
         val reasons = ArrayList<Reason>()
         val granted = a.requested.filter { it.granted }.map { r.permDef(it.name) }
         val grantedNames = granted.map { it.name }.toSet()
@@ -184,12 +197,18 @@ object Auditor {
 
         val total = reasons.sumOf { it.points }
         val score = (100 - total).coerceIn(0, 100)
-        return AppAudit(a.packageName, score, Grade.of(score), reasons.filter { it.points > 0 }.sortedByDescending { it.points }, sigs, powers, trackers != null)
+        return AppAudit(a.packageName, score, Grade.of(score), reasons.filter { it.points > 0 }.sortedByDescending { it.points }, sigs, powers,
+            when {
+                trackers != null -> TrackerCheck.CHECKED
+                !a.trackersWanted -> TrackerCheck.BUILT_IN
+                trackersComplete -> TrackerCheck.UNREADABLE
+                else -> TrackerCheck.PENDING
+            })
     }
 
     /** patchAgeDays: how old the phone's security patch is, if known. */
     fun audit(r: ScanResult, trackers: Map<String, Set<String>>, trackersComplete: Boolean, special: SpecialReport, patchAgeDays: Int?): AuditResult {
-        val apps = r.apps.associate { a -> a.packageName to auditApp(r, a, trackers[a.packageName], special) }
+        val apps = r.apps.associate { a -> a.packageName to auditApp(r, a, trackers[a.packageName], special, trackersComplete) }
         val user = r.apps.filter { it.isUser }
         val userAudits = user.mapNotNull { apps[it.packageName] }
         val avg = if (userAudits.isEmpty()) 100 else userAudits.map { it.score }.average().toInt()
@@ -241,7 +260,8 @@ object Auditor {
                     ReasonKind.MISFIT, ReasonKind.MONITORING -> true
                     ReasonKind.ACCESS -> rs.points >= 12 && rs.permission !in misfitPerms && au.grade >= Grade.D
                     ReasonKind.SPECIAL -> rs.points >= 8 || (rs.points >= 4 && au.grade >= Grade.D)
-                    ReasonKind.POWER -> true
+                    // The keyboard in use can't simply be switched off: there'd be nothing to type with.
+                    ReasonKind.POWER -> rs.title != SpecialPower.DEFAULT_KEYBOARD.title
                     else -> false
                 }
                 if (!take) continue

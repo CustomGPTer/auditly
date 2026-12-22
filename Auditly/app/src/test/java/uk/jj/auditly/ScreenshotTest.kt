@@ -14,6 +14,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.activity.ComponentActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -83,7 +86,8 @@ class ScreenshotTest {
     @Test fun appDetail() { screen(dark) { AppDetailScreen(FakeData.result, "com.pulse.social", FakeData.details, {}, {}, audit = FakeData.audit["com.pulse.social"]) }; shoot("13_app_detail") }
     @Test fun appTrackers() {
         screen(dark) { AppDetailScreen(FakeData.result, "com.chatterbox.app", FakeData.details, {}, {}, audit = FakeData.audit["com.chatterbox.app"]) }
-        rule.mainClock.advanceTimeBy(800); rule.onNodeWithText("Trackers").performClick(); shoot("23_app_trackers")
+        rule.mainClock.advanceTimeBy(800); rule.onRoot().performTouchInput { swipeUp(startY = height * 0.8f, endY = height * 0.2f) }; rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithText("Trackers").performClick(); shoot("23_app_trackers")
     }
     @Test fun monitoring() { screen(dark) { AppDetailScreen(FakeData.result, "com.syncsvc.helper", FakeData.details, {}, {}, audit = FakeData.audit["com.syncsvc.helper"]) }; shoot("27_monitoring_app") }
     @Test fun timeline() { screen(dark) { TimelineScreen(FakeData.events, FakeData.result, dark.copy(watcherOn = true, watcherAsked = true), {}, {}, now = FakeData.NOW_MS) }; shoot("24_timeline") }

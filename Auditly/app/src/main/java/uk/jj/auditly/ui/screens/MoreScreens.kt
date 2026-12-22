@@ -113,7 +113,7 @@ fun SettingsScreen(
                 SectionTitle("Appearance")
                 AuditCard(padding = PaddingValues(vertical = 8.dp)) {
                     Text("Theme", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         ThemeMode.entries.forEach { m -> ChoiceChip(m.label, settings.theme == m, { onChange { it.copy(theme = m) } }) }
                     }
                     Spacer(Modifier.height(6.dp))

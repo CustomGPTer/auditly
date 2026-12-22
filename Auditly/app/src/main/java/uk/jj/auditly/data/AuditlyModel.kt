@@ -101,27 +101,55 @@ class AuditlyModel(
         scope.launch { power.refresh(settings.filterNotNull().first().powerOn) }
     }
 
-    fun rescan() {
-        if (job?.isActive == true) return
+    /** Something changed while a scan was still running, so go round once more. */
+    @Volatile private var again = false
+    private var finishedAt = 0L
+
+    /** [keepFresh] keeps the "since last time" list, for scans Auditly starts by itself. */
+    fun rescan(keepFresh: Boolean = false) {
+        if (job?.isActive == true) { again = true; return }
         job = scope.launch {
-            _scan.update { it.copy(scanning = true, error = null) }
-            val result = runCatching { source.scan { d, t -> _scan.update { s -> s.copy(done = d, total = t) } } }
-                .onFailure { e -> _scan.update { it.copy(scanning = false, error = e.message ?: "Scan failed") } }
-                .getOrNull() ?: return@launch
-            _scan.update { it.copy(result = result, scanning = false) }
-            val special = runCatching { specialSource.report() }.getOrDefault(SpecialReport())
-            _special.value = special
-            val trackers = scanTrackers(result, special, live = true)
-            val s = settings.filterNotNull().first()
-            if (s.watcherOn) _fresh.value = record(result, trackers, notify = false, keepMonths = s.keepMonths, mode = s.alertMode)
+            var keep = keepFresh
+            do {
+                again = false
+                scanOnce(keep)
+                keep = true
+            } while (again)
+            finishedAt = System.nanoTime()
         }
     }
 
-    /** Tracker results from the cache, plus a fresh scan of anything new or updated. */
-    private suspend fun scanTrackers(result: ScanResult, special: SpecialReport, live: Boolean): Map<String, Set<String>> {
+    /** Back from Android's settings, an uninstall or another app: the lists may be out of date. */
+    fun refreshOnReturn() {
+        if (_scan.value.result == null) return
+        if (job?.isActive != true && System.nanoTime() - finishedAt < 2_000_000_000L) return
+        rescan(keepFresh = true)
+    }
+
+    /** An app was installed, updated, switched off or removed while Auditly is open. */
+    fun appsChanged() { if (_scan.value.result != null) rescan(keepFresh = true) }
+
+    private suspend fun scanOnce(keepFresh: Boolean) {
+        _scan.update { it.copy(scanning = true, error = null) }
+        val result = runCatching { source.scan { d, t -> _scan.update { s -> s.copy(done = d, total = t) } } }
+            .onFailure { e -> _scan.update { it.copy(scanning = false, error = e.message ?: "Scan failed") } }
+            .getOrNull() ?: return
+        val special = runCatching { specialSource.report() }.getOrDefault(SpecialReport())
+        _scan.update { it.copy(result = result, scanning = false) }
+        _special.value = special
+        val trackers = scanTrackers(result, special, live = true) ?: return
+        val s = settings.filterNotNull().first()
+        if (s.watcherOn) {
+            val found = record(result, trackers, notify = false, keepMonths = s.keepMonths, mode = s.alertMode)
+            _fresh.value = if (keepFresh) (found + _fresh.value).distinctBy { it.id } else found
+        }
+    }
+
+    /** Tracker results from the cache, plus a fresh scan of anything new or updated. Null if it stopped early to start again. */
+    private suspend fun scanTrackers(result: ScanResult, special: SpecialReport, live: Boolean): Map<String, Set<String>>? {
         val cache = withContext(Dispatchers.IO) { vault.trackerCache() }
         val found = ConcurrentHashMap<String, Set<String>>()
-        val wanted = result.apps.filter { it.isUser || it.isUpdatedSystem }
+        val wanted = result.apps.filter { it.trackersWanted }
         val todo = ArrayList<AppEntry>()
         for (a in wanted) {
             val c = cache[a.packageName]
@@ -135,7 +163,9 @@ class AuditlyModel(
                 todo.chunked(((todo.size + 1) / 2).coerceAtLeast(1)).map { chunk ->
                     async(Dispatchers.IO) {
                         for (a in chunk) {
-                            found[a.packageName] = runCatching { trackerSource.trackers(a) }.getOrDefault(emptySet())
+                            if (live && again) break
+                            // Code that couldn't be read is left out: "couldn't check" must never look like "none found".
+                            runCatching { trackerSource.trackers(a) }.getOrNull()?.let { found[a.packageName] = it }
                             val n = done.incrementAndGet()
                             if (live) {
                                 _trackerProgress.value = TrackerProgress(n, todo.size)
@@ -149,6 +179,7 @@ class AuditlyModel(
                 vault.saveTrackerCache(wanted.filter { found.containsKey(it.packageName) }.associate { it.packageName to (Vault.versionKey(it) to found.getValue(it.packageName)) })
             }
         }
+        if (live && again) return null
         if (live) {
             _trackerProgress.value = null
             _trackers.value = HashMap(found)
@@ -190,7 +221,9 @@ class AuditlyModel(
         vaultLock.withLock {
             withContext(Dispatchers.IO) {
                 val old = vault.snapshot()
-                val snap = Snapshots.of(r, trackers)
+                // A newer check has already been saved: comparing backwards would undo its changes.
+                if (old != null && old.takenAt > r.scannedAt) return@withContext emptyList()
+                val snap = Snapshots.of(r, trackers, old)
                 val ev = Snapshots.diff(old, snap) { r.permDef(it) }
                 vault.saveSnapshot(snap)
                 val cutoff = if (keepMonths <= 0) 0L else r.scannedAt - keepMonths * 30L * 86_400_000L
@@ -209,7 +242,7 @@ class AuditlyModel(
         if (!s.watcherOn) return
         val result = runCatching { source.scan { _, _ -> } }.getOrNull() ?: return
         val special = runCatching { specialSource.report() }.getOrDefault(SpecialReport())
-        val trackers = scanTrackers(result, special, live = false)
+        val trackers = scanTrackers(result, special, live = false) ?: return
         record(result, trackers, notify = true, keepMonths = s.keepMonths, mode = s.alertMode)
         val a = Auditor.audit(result, trackers, true, special, patchAgeDays())
         pushSummary(a.phone.score, a.phone.grade.name, result.scannedAt)

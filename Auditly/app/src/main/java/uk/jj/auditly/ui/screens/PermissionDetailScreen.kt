@@ -63,7 +63,7 @@ fun PermissionDetailScreen(r: ScanResult, name: String, defaultScope: Scope, onB
     val insight = remember(name) { PermissionCatalog.insight(name) }
     val requesters = remember(name) { r.requesters[name].orEmpty() }
     val declarers = remember(name) { r.declarers[name].orEmpty() }
-    var scope by rememberSaveable { mutableStateOf(defaultScope) }
+    var scope by rememberSaveable(defaultScope) { mutableStateOf(defaultScope) }
     var showOn by rememberSaveable { mutableStateOf(true) }
     val inScope = requesters.filter { inScope(it, scope) }
     val on = inScope.filter { name in it.grantedNames }.sortedBy { it.label.lowercase() }
@@ -99,7 +99,7 @@ fun PermissionDetailScreen(r: ScanResult, name: String, defaultScope: Scope, onB
                             }
                         }
                         Spacer(Modifier.height(12.dp))
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             ProtectionPill(d.protection)
                             if (d.protection == Protection.DANGEROUS) Pill("Pop-up to allow", MaterialTheme.colorScheme.secondary)
                             if (d.protection == Protection.SPECIAL) Pill("Switched on in Settings", MaterialTheme.colorScheme.secondary)

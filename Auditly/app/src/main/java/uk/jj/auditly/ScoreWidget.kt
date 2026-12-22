@@ -58,7 +58,7 @@ class ScoreWidget : AppWidgetProvider() {
                 else -> "Audited " + SimpleDateFormat("d MMM, HH:mm", Locale.UK).format(Date(at))
             })
             v.setTextColor(R.id.widget_sub, if (risky > 0) Color.rgb(255, 93, 108) else Color.rgb(147, 160, 184))
-            val open = Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN, if (risky > 0) "timeline" else "home")
+            val open = Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN, if (risky > 0) "timeline" else "home").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             v.setOnClickPendingIntent(R.id.widget_root, PendingIntent.getActivity(context, 7, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             return v
         }

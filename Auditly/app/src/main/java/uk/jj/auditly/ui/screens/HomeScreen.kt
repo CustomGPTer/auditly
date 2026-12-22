@@ -91,12 +91,12 @@ fun HomeScreen(
     onWatcher: (Boolean) -> Unit,
 ) {
     val r = state.result
-    var scope by rememberSaveable { mutableStateOf(defaultScope) }
+    var scope by rememberSaveable(defaultScope) { mutableStateOf(defaultScope) }
     val startWatcher = rememberWatcherStarter { onWatcher(true) }
     Column(Modifier.fillMaxSize()) {
         TopBar(
             title = "Auditly",
-            subtitle = r?.let { "Audited ${fmtTime(it.scannedAt)} · ${it.apps.size} apps in ${"%.1f".format(it.durationMs / 1000f)}s" } ?: "Scanning…",
+            subtitle = r?.let { "Audited ${fmtWhen(it.scannedAt)} · ${it.apps.size} apps in ${"%.1f".format(it.durationMs / 1000f)}s" } ?: "Scanning…",
             logo = true,
             actions = {
                 RescanButton(state.scanning || trackerProgress != null, onRescan)
@@ -270,12 +270,29 @@ private fun Hero(r: ScanResult, audit: AuditResult?, progress: TrackerProgress?,
                 GrowBar(progress.done / progress.total.toFloat().coerceAtLeast(1f), teal, height = 4.dp)
             }
             Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                HeroStat(sensitive, "Sensitive\npermissions on", Auditly.colors.warning, Modifier.weight(1f))
-                HeroStat(trackerCount, "Trackers in\nyour apps", Color(0xFFB4A9FF), Modifier.weight(1f))
-                HeroStat(outside, "Apps from\noutside a store", Color(0xFF7DD3FC), Modifier.weight(1f))
+            val stats = listOf(
+                Triple(sensitive, "Sensitive\npermissions on", Auditly.colors.warning),
+                Triple(trackerCount, "Trackers in\nyour apps", Color(0xFFB4A9FF)),
+                Triple(outside, "Apps from\noutside a store", Color(0xFF7DD3FC)),
+            )
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+                // Side by side when the words fit; one under another on a small screen or with large text.
+                if (maxWidth / androidx.compose.ui.platform.LocalDensity.current.fontScale >= 260.dp) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    stats.forEach { (n, l, c) -> HeroStat(n, l, c, Modifier.weight(1f)) }
+                } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    stats.forEach { (n, l, c) -> HeroLine(n, l.replace('\n', ' '), c) }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun HeroLine(value: Int?, label: String, color: Color) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.06f)).padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.75f))
+        Spacer(Modifier.width(8.dp))
+        if (value == null) Text("…", style = MaterialTheme.typography.titleLarge, color = color) else CountUp(value, MaterialTheme.typography.titleLarge, color)
     }
 }
 
@@ -283,7 +300,7 @@ private fun Hero(r: ScanResult, audit: AuditResult?, progress: TrackerProgress?,
 private fun HeroStat(value: Int?, label: String, color: Color, modifier: Modifier) {
     Column(modifier.clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.06f)).padding(12.dp)) {
         if (value == null) Text("…", style = MaterialTheme.typography.headlineSmall, color = color) else CountUp(value, MaterialTheme.typography.headlineSmall, color)
-        Text(label, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium, lineHeight = 14.sp), color = Color.White.copy(alpha = 0.65f))
+        FitText(label, MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium), Color.White.copy(alpha = 0.65f), maxLines = 2)
     }
 }
 

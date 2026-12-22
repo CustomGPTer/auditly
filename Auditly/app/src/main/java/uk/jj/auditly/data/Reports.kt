@@ -28,8 +28,8 @@ object Reports {
             val au = a[app.packageName]
             val sens = app.requested.filter { it.granted && r.permDef(it.name).protection.userControlled }.joinToString("; ") { r.permDef(it.name).label }
             sb.append(listOf(
-                q(app.label), q(app.packageName), au?.grade?.name ?: "", (au?.score ?: "").toString(), q(sens), (au?.trackers?.size ?: 0).toString(),
-                q(au?.trackers?.joinToString("; ") { it.name } ?: ""), q(app.source.label), q(app.versionName), app.targetSdk.toString(),
+                q(app.label), q(app.packageName), au?.grade?.name ?: "", (au?.score ?: "").toString(), q(sens), (if (au?.trackersChecked == true) au.trackers.size.toString() else ""),
+                q(if (au?.trackersChecked == true) au.trackers.joinToString("; ") { it.name } else "Not checked"), q(app.source.label), q(app.versionName), app.targetSdk.toString(),
                 q(fmt(app.firstInstall)), q(fmt(app.lastUpdate)), if (app.isSystem) "yes" else "no"
             ).joinToString(",")).append('\n')
         }
@@ -47,6 +47,7 @@ object Reports {
             JSONObject().put("label", app.label).put("package", app.packageName).put("builtIn", app.isSystem).put("version", app.versionName)
                 .put("source", app.source.name).put("targetSdk", app.targetSdk).put("grade", au?.grade?.name).put("score", au?.score)
                 .put("permissions", JSONArray(app.requested.map { p -> JSONObject().put("name", p.name).put("granted", p.granted).put("protection", r.permDef(p.name).protection.name) }))
+                .put("trackersChecked", au?.trackersChecked == true)
                 .put("trackers", JSONArray(au?.trackers?.map { it.name } ?: emptyList<String>()))
                 .put("reasons", JSONArray(au?.reasons?.map { JSONObject().put("title", it.title).put("points", it.points) } ?: emptyList<JSONObject>()))
         }))
@@ -128,7 +129,7 @@ object Reports {
             cv.drawRoundRect(RectF(m, y + 2f, m + 26f, y + 28f), 6f, 6f, gp)
             cv.drawText(au.grade.name, m + 13f, y + 21f, paint(14f, Color.WHITE, true).apply { textAlign = Paint.Align.CENTER })
             cv.drawText(app.label, m + 36f, y + 13f, paint(11f, ink, true))
-            cv.drawText("${app.packageName} · score ${au.score} · ${app.source.label} · ${au.trackers.size} tracker${if (au.trackers.size == 1) "" else "s"}", m + 36f, y + 26f, paint(8.5f, muted))
+            cv.drawText("${app.packageName} · score ${au.score} · ${app.source.label} · ${if (!au.trackersChecked) "trackers not checked" else "${au.trackers.size} tracker${if (au.trackers.size == 1) "" else "s"}"}", m + 36f, y + 26f, paint(8.5f, muted))
             y += 32f
             val top = au.reasons.take(4).joinToString(" · ") { "${it.title} (−${it.points})" }
             if (top.isNotEmpty()) text(top, paint(8.5f, ink), x = m + 36f, maxW = w - 2 * m - 36f, gap = 3f)

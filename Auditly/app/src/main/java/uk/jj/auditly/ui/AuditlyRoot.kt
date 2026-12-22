@@ -40,6 +40,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -48,6 +49,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -77,24 +79,26 @@ enum class Tab(val route: String, val label: String, val icon: ImageVector) {
 }
 
 @Composable
-fun AuditlyRoot(model: AuditlyModel, startTab: Tab = Tab.HOME, skipIntro: Boolean = false, locked: Boolean = false, onUnlock: () -> Unit = {}, canLock: () -> Boolean = { true }) {
+fun AuditlyRoot(model: AuditlyModel, startTab: Tab = Tab.HOME, skipIntro: Boolean = false, locked: Boolean? = false, onUnlock: () -> Unit = {}, canLock: () -> Boolean = { true },
+                openTab: Tab? = null, onOpened: () -> Unit = {}) {
     val settings by model.settings.collectAsStateWithLifecycle()
     val scan by model.scan.collectAsStateWithLifecycle()
     val auditNow by model.audit.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { if (model.scan.value.result == null) model.rescan() }
-    val s = settings ?: run { Box(Modifier.fillMaxSize().background(Color(0xFF04070E))); return }
+    val s = settings.takeIf { locked != null } ?: run { Box(Modifier.fillMaxSize().background(Color(0xFF04070E))); return }
     val reduce = rememberReduceMotion()
     var phase by rememberSaveable {
         mutableStateOf(
             when {
-                skipIntro -> Phase.MAIN
+                skipIntro && s.onboarded -> Phase.MAIN
                 s.openingAnimation && !reduce -> Phase.OPENING
                 !s.onboarded -> Phase.ONBOARDING
                 else -> Phase.MAIN
             }
         )
     }
-    if (phase == Phase.MAIN && !s.onboarded && !skipIntro) phase = Phase.ONBOARDING
+    if (phase == Phase.MAIN && !s.onboarded) phase = Phase.ONBOARDING
+    if (phase == Phase.ONBOARDING && s.onboarded) phase = Phase.MAIN
     val ctx = LocalContext.current
     val launcherApps by produceState(emptyList<String>()) {
         value = withContext(Dispatchers.IO) {
@@ -110,19 +114,23 @@ fun AuditlyRoot(model: AuditlyModel, startTab: Tab = Tab.HOME, skipIntro: Boolea
 
     CompositionLocalProvider(LocalIcons provides model.icons, LocalReduceMotion provides reduce) {
         AuditlyTheme(s, forceDarkBars = phase == Phase.OPENING) {
-            AnimatedContent(phase, transitionSpec = { fadeIn(tween(450)) togetherWith fadeOut(tween(350)) }, label = "phase") { p ->
+            // Locked means nothing of Auditly is on screen at all, so nothing can be tapped, read out or gone back to.
+            // What was open is kept and comes back afterwards.
+            val kept = rememberSaveableStateHolder()
+            if (locked == true) { LockScreen(onUnlock); return@AuditlyTheme }
+            kept.SaveableStateProvider("auditly") { AnimatedContent(phase, transitionSpec = { fadeIn(tween(450)) togetherWith fadeOut(tween(350)) }, label = "phase") { p ->
                 when (p) {
                     Phase.OPENING -> OpeningScreen(scan, launcherApps, score = auditNow?.phone?.score, onDone = { phase = if (s.onboarded) Phase.MAIN else Phase.ONBOARDING })
-                    Phase.ONBOARDING -> OnboardingScreen(onFinish = { model.updateSettings { it.copy(onboarded = true) }; phase = Phase.MAIN })
-                    Phase.MAIN -> Box { MainShell(model, s, startTab, canLock); if (locked) LockScreen(onUnlock) }
+                    Phase.ONBOARDING -> OnboardingScreen(onFinish = { model.updateSettings { it.copy(onboarded = true) } })
+                    Phase.MAIN -> MainShell(model, s, startTab, canLock, openTab, onOpened)
                 }
-            }
+            } }
         }
     }
 }
 
 @Composable
-private fun MainShell(model: AuditlyModel, s: UiSettings, startTab: Tab, canLock: () -> Boolean) {
+private fun MainShell(model: AuditlyModel, s: UiSettings, startTab: Tab, canLock: () -> Boolean, openTab: Tab?, onOpened: () -> Unit) {
     val nav = rememberNavController()
     val scan by model.scan.collectAsStateWithLifecycle()
     val audit by model.audit.collectAsStateWithLifecycle()
@@ -134,7 +142,7 @@ private fun MainShell(model: AuditlyModel, s: UiSettings, startTab: Tab, canLock
     val powerState by model.power.state.collectAsStateWithLifecycle()
     val uiScope = androidx.compose.runtime.rememberCoroutineScope()
     val ctx = LocalContext.current
-    var wizardStart by remember { mutableStateOf<Int?>(null) }
+    var wizardStart by rememberSaveable { mutableStateOf<Int?>(null) }
     val powerActions = remember(powerState) {
         PowerActions(
             ready = powerState == uk.jj.auditly.data.PowerState.READY,
@@ -142,12 +150,12 @@ private fun MainShell(model: AuditlyModel, s: UiSettings, startTab: Tab, canLock
             switchOff = { pkg, perm -> uiScope.launch {
                 val ok = model.power.switchOff(pkg, perm)
                 android.widget.Toast.makeText(ctx, if (ok) "Switched off" else "Couldn't switch it off", android.widget.Toast.LENGTH_SHORT).show()
-                if (ok) model.rescan()
+                if (ok) model.rescan(keepFresh = true)
             } },
             freeze = { pkg, f -> uiScope.launch {
                 val ok = model.power.freeze(pkg, f)
                 android.widget.Toast.makeText(ctx, if (!ok) "Couldn't change it" else if (f) "Frozen" else "Unfrozen", android.widget.Toast.LENGTH_SHORT).show()
-                if (ok) model.rescan()
+                if (ok) model.rescan(keepFresh = true)
             } },
         )
     }
@@ -165,18 +173,27 @@ private fun MainShell(model: AuditlyModel, s: UiSettings, startTab: Tab, canLock
         nav.navigate(t.route) { popUpTo(startTab.route) { saveState = true }; launchSingleTop = true; restoreState = true }
     }
 
+    LaunchedEffect(openTab, entry != null) {
+        if (openTab == null || entry == null) return@LaunchedEffect
+        if (route != openTab.route) nav.navigate(openTab.route) { popUpTo(startTab.route) { saveState = false }; launchSingleTop = true }
+        onOpened()
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0),
         bottomBar = {
             AnimatedVisibility(onTab, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
+                // One size for all five labels, small enough for the longest to fit its fifth of the bar.
+                val slot = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 32.dp) / 5
+                val labelSize = with(androidx.compose.ui.platform.LocalDensity.current) { minOf(MaterialTheme.typography.labelSmall.fontSize.toDp(), slot / 6f).toSp() }
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow, tonalElevation = 0.dp) {
                     Tab.entries.forEach { t ->
                         NavigationBarItem(
                             selected = route == t.route || (route == null && t == startTab),
                             onClick = { goTab(t) },
                             icon = { Icon(t.icon, null) },
-                            label = { Text(t.label, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                            label = { Text(t.label, style = MaterialTheme.typography.labelSmall.copy(fontSize = labelSize, letterSpacing = 0.sp), maxLines = 1, softWrap = false) },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = MaterialTheme.colorScheme.primary,
                                 selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -201,7 +218,7 @@ private fun MainShell(model: AuditlyModel, s: UiSettings, startTab: Tab, canLock
                     onOpenApps = { f -> appsFilter = f; goTab(Tab.APPS) },
                     onOpenPermission = ::openPerm,
                     onOpenApp = ::openApp,
-                    onRescan = model::rescan,
+                    onRescan = { model.rescan() },
                     onSettings = { nav.navigate("settings") },
                     onTimeline = { goTab(Tab.TIMELINE) },
                     onSpecial = { nav.navigate("special") },
@@ -219,7 +236,7 @@ private fun MainShell(model: AuditlyModel, s: UiSettings, startTab: Tab, canLock
                 val items = remember(audit, s.keptIssues) { model.fixList(s.keptIssues) }
                 FixWizardScreen(items, audit?.phone?.score, wizardStart, powerState,
                     onSwitchOff = { item, done -> uiScope.launch { done(model.power.switchOff(item.pkg, item.reason.permission ?: "")) } },
-                    onKeep = { model.keepIssue(it.key) }, onRescan = model::rescan, onOpenApp = ::openApp, onBack = { wizardStart = null; nav.popBackStack() })
+                    onKeep = { model.keepIssue(it.key) }, onRescan = { model.rescan(keepFresh = true) }, onOpenApp = ::openApp, onBack = { wizardStart = null; nav.popBackStack() })
             }
             composable("compare") { scan.result?.let { CompareScreen(it, audit, { nav.popBackStack() }, ::openApp) } }
             composable("unused") { scan.result?.let { UnusedScreen(it, audit, model.usage, { nav.popBackStack() }, ::openApp) } }

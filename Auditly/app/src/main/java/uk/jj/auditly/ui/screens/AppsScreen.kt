@@ -161,7 +161,7 @@ fun AppRow(r: ScanResult, a: AppEntry, au: AppAudit?, modifier: Modifier = Modif
                 if (!a.enabled) { Spacer(Modifier.width(6.dp)); Pill("Disabled", Auditly.colors.muted) }
             }
             val tn = au?.trackers?.size ?: 0
-            Text("${a.source.short} · Updated ${fmtMonth(a.lastUpdate)}" + if (tn > 0) " · $tn tracker${if (tn == 1) "" else "s"}" else "", style = MaterialTheme.typography.bodySmall, color = Auditly.colors.muted, maxLines = 1)
+            Text("${a.source.short} · Updated ${fmtMonth(a.lastUpdate)}" + if (tn > 0) " · $tn tracker${if (tn == 1) "" else "s"}" else "", style = MaterialTheme.typography.bodySmall, color = Auditly.colors.muted, maxLines = 2)
             if (groups.isNotEmpty()) {
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {

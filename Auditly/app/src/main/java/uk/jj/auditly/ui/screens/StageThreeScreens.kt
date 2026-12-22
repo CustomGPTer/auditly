@@ -26,6 +26,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -40,6 +41,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -69,6 +71,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -77,6 +80,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.launch
+import uk.jj.auditly.data.AppAudit
 import uk.jj.auditly.data.AppEntry
 import uk.jj.auditly.data.AuditResult
 import uk.jj.auditly.data.FixItem
@@ -133,19 +137,22 @@ fun FixWizardScreen(
 ) {
     val ctx = LocalContext.current
     var skipped by rememberSaveable { mutableStateOf(setOf<String>()) }
-    var total by rememberSaveable { mutableStateOf(0) }
+    /** Everything that has come up since the wizard was opened. What is no longer listed has been fixed or kept. */
+    var seen by rememberSaveable { mutableStateOf(setOf<String>()) }
     var waitingForSettings by remember { mutableStateOf(false) }
-    if (items.size + skipped.size > total) total = items.size + skipped.size
+    val keys = items.mapTo(HashSet()) { it.key }
+    if (!seen.containsAll(keys)) seen = seen + keys
     val queue = items.filter { it.key !in skipped }
     val current = queue.firstOrNull()
-    val done = (total - items.size).coerceAtLeast(0)
+    val done = seen.count { it !in keys }
+    val later = skipped.count { it in keys }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (waitingForSettings) { waitingForSettings = false; onRescan() } }
 
     Column(Modifier.fillMaxSize()) {
-        TopBar("Fix it", subtitle = if (current != null) "${queue.size} left · $done fixed or kept" else "All done", onBack = onBack)
+        TopBar("Fix it", subtitle = if (current != null) "${queue.size} left · $done fixed or kept" + (if (later > 0) " · $later skipped" else "") else if (later > 0) "$done fixed or kept · $later skipped" else "All done", onBack = onBack)
         Column(Modifier.padding(horizontal = 20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                GrowBar(if (total == 0) 1f else done / total.toFloat(), MaterialTheme.colorScheme.primary, Modifier.weight(1f), height = 6.dp)
+                GrowBar(if (seen.isEmpty()) 1f else (seen.size - queue.size) / seen.size.toFloat(), MaterialTheme.colorScheme.primary, Modifier.weight(1f), height = 6.dp)
                 Spacer(Modifier.width(12.dp))
                 if (score != null) Pill("Score $score", gradeColor(uk.jj.auditly.data.Grade.of(score)))
             }
@@ -156,7 +163,7 @@ fun FixWizardScreen(
             }, label = "fix", modifier = Modifier.weight(1f)
         ) { key ->
             val item = items.firstOrNull { it.key == key }
-            if (item == null) WizardDone(score, startScore, skipped.size, onBack, onReset = { skipped = emptySet() })
+            if (item == null) WizardDone(score, startScore, later, onBack, onReset = { skipped = emptySet() })
             else FixCard(item, power,
                 onSwitchOff = {
                     val canDirect = power == PowerState.READY && item.reason.permission != null && item.power == null
@@ -178,8 +185,10 @@ private fun FixCard(item: FixItem, power: PowerState, onSwitchOff: () -> Unit, o
     val c = when (item.reason.severity) { Severity.HIGH -> Auditly.colors.danger; Severity.MEDIUM -> Auditly.colors.warning; Severity.LOW -> MaterialTheme.colorScheme.secondary }
     val direct = power == PowerState.READY && item.reason.permission != null && item.power == null
     Column(Modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+      Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(8.dp))
-        RadarPulse(Modifier.size(170.dp)) { AppIcon(item.pkg, 72.dp, Modifier.clickable(onClick = onOpenApp)) }
+        val small = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 700
+        RadarPulse(Modifier.size(if (small) 104.dp else 170.dp)) { AppIcon(item.pkg, if (small) 54.dp else 72.dp, Modifier.clickable(onClick = onOpenApp)) }
         Text(item.label, style = MaterialTheme.typography.titleMedium, color = Auditly.colors.muted)
         Spacer(Modifier.height(6.dp))
         Text(item.reason.title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
@@ -190,18 +199,19 @@ private fun FixCard(item: FixItem, power: PowerState, onSwitchOff: () -> Unit, o
         }
         Spacer(Modifier.height(14.dp))
         Text(item.reason.detail, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center, color = Auditly.colors.muted)
-        Spacer(Modifier.weight(1f))
+      }
+        Spacer(Modifier.height(12.dp))
         Button(onSwitchOff, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(50)) {
             Icon(if (direct) Icons.Rounded.Bolt else Icons.AutoMirrored.Rounded.OpenInNew, null)
             Spacer(Modifier.width(8.dp))
-            Text(if (direct) "Switch it off now" else "Switch off in Android settings")
+            FitText(if (direct) "Switch it off now" else "Switch off in Android settings", MaterialTheme.typography.labelLarge, androidx.compose.material3.LocalContentColor.current)
         }
         if (!direct) Text("Auditly opens the right page. Come back here when you're done and it will check.", style = MaterialTheme.typography.bodySmall, color = Auditly.colors.muted, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton(onKeep, Modifier.weight(1f), shape = RoundedCornerShape(50)) { Text("Keep it") }
-            OutlinedButton(onSkip, Modifier.weight(1f), shape = RoundedCornerShape(50)) { Text("Skip") }
-            OutlinedButton(onUninstall, Modifier.weight(1f), shape = RoundedCornerShape(50), colors = ButtonDefaults.outlinedButtonColors(contentColor = Auditly.colors.danger)) { Text("Uninstall") }
+            OutlinedButton(onKeep, Modifier.weight(1f), shape = RoundedCornerShape(50), contentPadding = PaddingValues(horizontal = 8.dp)) { FitText("Keep it", MaterialTheme.typography.labelLarge, androidx.compose.material3.LocalContentColor.current) }
+            OutlinedButton(onSkip, Modifier.weight(1f), shape = RoundedCornerShape(50), contentPadding = PaddingValues(horizontal = 8.dp)) { FitText("Skip", MaterialTheme.typography.labelLarge, androidx.compose.material3.LocalContentColor.current) }
+            OutlinedButton(onUninstall, Modifier.weight(1f), shape = RoundedCornerShape(50), contentPadding = PaddingValues(horizontal = 8.dp), colors = ButtonDefaults.outlinedButtonColors(contentColor = Auditly.colors.danger)) { FitText("Uninstall", MaterialTheme.typography.labelLarge, androidx.compose.material3.LocalContentColor.current) }
         }
     }
 }
@@ -256,14 +266,14 @@ fun CompareScreen(r: ScanResult, audit: AuditResult?, onBack: () -> Unit, onOpen
                     AuditCard(padding = PaddingValues(vertical = 6.dp)) {
                         CompareRow("Privacy score", au?.score?.toString() ?: "—", bu?.score?.toString() ?: "—", better((au?.score ?: 0), (bu?.score ?: 0), higherBetter = true))
                         CompareRow("Sensitive access on", r.sensitiveGranted(a).toString(), r.sensitiveGranted(b).toString(), better(r.sensitiveGranted(a), r.sensitiveGranted(b), false))
-                        CompareRow("Trackers", (au?.trackers?.size ?: 0).toString(), (bu?.trackers?.size ?: 0).toString(), better(au?.trackers?.size ?: 0, bu?.trackers?.size ?: 0, false))
+                        CompareRow("Trackers", trackerCount(au), trackerCount(bu), if (au?.trackersChecked == true && bu?.trackersChecked == true) better(au.trackers.size, bu.trackers.size, false) else 0)
                         val sa = a.requested.count { it.granted && r.permDef(it.name).protection == Protection.SPECIAL }
                         val sb = b.requested.count { it.granted && r.permDef(it.name).protection == Protection.SPECIAL }
                         CompareRow("Special access", sa.toString(), sb.toString(), better(sa, sb, false))
                         CompareRow("Permissions asked", a.requested.size.toString(), b.requested.size.toString(), better(a.requested.size, b.requested.size, false))
                         CompareRow("Came from", a.source.short, b.source.short, 0)
                         CompareRow("Built for", androidName(a.targetSdk), androidName(b.targetSdk), better(a.targetSdk, b.targetSdk, true))
-                        CompareRow("Size", fmtSize(a.sizeBytes), fmtSize(b.sizeBytes), better(a.sizeBytes.toInt(), b.sizeBytes.toInt(), false))
+                        CompareRow("Size", fmtSize(a.sizeBytes), fmtSize(b.sizeBytes), better(a.sizeBytes, b.sizeBytes, false))
                         CompareRow("Last updated", fmtDate(a.lastUpdate), fmtDate(b.lastUpdate), 0)
                     }
                 }
@@ -293,9 +303,9 @@ fun CompareScreen(r: ScanResult, audit: AuditResult?, onBack: () -> Unit, onOpen
                 item {
                     AuditCard {
                         Row {
-                            Column(Modifier.weight(1f)) { (au?.trackers ?: emptyList()).ifEmpty { null }?.forEach { Text("• ${it.name}", style = MaterialTheme.typography.bodySmall) } ?: Text("None found", style = MaterialTheme.typography.bodySmall, color = Auditly.colors.safe) }
+                            TrackerNames(au, Modifier.weight(1f))
                             Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) { (bu?.trackers ?: emptyList()).ifEmpty { null }?.forEach { Text("• ${it.name}", style = MaterialTheme.typography.bodySmall) } ?: Text("None found", style = MaterialTheme.typography.bodySmall, color = Auditly.colors.safe) }
+                            TrackerNames(bu, Modifier.weight(1f))
                         }
                     }
                 }
@@ -305,10 +315,25 @@ fun CompareScreen(r: ScanResult, audit: AuditResult?, onBack: () -> Unit, onOpen
     if (picking != 0) AppPicker(r, audit, onDismiss = { picking = 0 }) { pkg -> if (picking == 1) left = pkg else right = pkg; picking = 0 }
 }
 
-private fun better(a: Int, b: Int, higherBetter: Boolean): Int = when {
+private fun better(a: Int, b: Int, higherBetter: Boolean): Int = better(a.toLong(), b.toLong(), higherBetter)
+
+private fun better(a: Long, b: Long, higherBetter: Boolean): Int = when {
     a == b -> 0
     (a > b) == higherBetter -> -1
     else -> 1
+}
+
+private fun trackerCount(a: AppAudit?) = if (a?.trackersChecked == true) a.trackers.size.toString() else "?"
+
+@Composable
+private fun TrackerNames(a: AppAudit?, modifier: Modifier) {
+    Column(modifier) {
+        when {
+            a?.trackersChecked != true -> Text("Not checked", style = MaterialTheme.typography.bodySmall, color = Auditly.colors.muted)
+            a.trackers.isEmpty() -> Text("None found", style = MaterialTheme.typography.bodySmall, color = Auditly.colors.safe)
+            else -> a.trackers.forEach { Text("• ${it.name}", style = MaterialTheme.typography.bodySmall) }
+        }
+    }
 }
 
 @Composable
@@ -438,7 +463,7 @@ fun UnusedScreen(r: ScanResult, audit: AuditResult?, usage: UsageSource, onBack:
                             audit?.get(a.packageName)?.let { GradeBadge(it.grade, 34.dp) }
                         }
                         Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             ChoiceChip("Uninstall", false, { ctx.openSafely(Intent(Intent.ACTION_DELETE, Uri.parse("package:${a.packageName}"))) }, icon = Icons.Rounded.DeleteOutline)
                             ChoiceChip("Android settings", false, { ctx.openSafely(settingsIntentFor(a.packageName, null, null)) }, icon = Icons.Rounded.Tune)
                         }
@@ -554,7 +579,7 @@ fun PowerScreen(state: PowerState, on: Boolean, onToggle: (Boolean) -> Unit, onC
                         }
                     }
                     Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         ChoiceChip("Get Shizuku", false, { ctx.openSafely(Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/download/"))) }, icon = Icons.Rounded.Download)
                         ChoiceChip("Open Shizuku", false, { ctx.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")?.let { ctx.openSafely(it) } ?: Toast.makeText(ctx, "Shizuku isn't installed", Toast.LENGTH_SHORT).show() }, icon = Icons.AutoMirrored.Rounded.OpenInNew)
                     }
@@ -572,7 +597,10 @@ fun PowerScreen(state: PowerState, on: Boolean, onToggle: (Boolean) -> Unit, onC
 
 @Composable
 fun LockScreen(onUnlock: () -> Unit) {
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+        // Nothing underneath can be reached, even if something ever is underneath.
+        .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+        .padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         RadarPulse(Modifier.size(200.dp)) { BrandMark(Modifier.size(84.dp)) }
         Spacer(Modifier.height(16.dp))
         Text("Auditly is locked", style = MaterialTheme.typography.headlineSmall)

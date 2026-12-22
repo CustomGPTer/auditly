@@ -4,6 +4,7 @@
 package uk.jj.auditly.data
 
 import android.app.AppOpsManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -88,6 +89,22 @@ class DeviceScanner(context: Context) : AppSource {
         list.mapTo(HashSet()) { it.activityInfo.packageName }
     }.getOrDefault(emptySet())
 
+    /** A frozen or disabled app has no icon while it's off. This tells that apart from an app that hides its icon. */
+    @Suppress("DEPRECATION")
+    private fun hasIconWhenOn(pkg: String): Boolean = runCatching {
+        val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg)
+        val flags = PackageManager.MATCH_DISABLED_COMPONENTS
+        val list = if (Build.VERSION.SDK_INT >= 33) pm.queryIntentActivities(i, PackageManager.ResolveInfoFlags.of(flags.toLong()))
+        else pm.queryIntentActivities(i, flags)
+        list.any {
+            when (pm.getComponentEnabledSetting(ComponentName(it.activityInfo.packageName, it.activityInfo.name))) {
+                PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> it.activityInfo.enabled
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
+                else -> false
+            }
+        }
+    }.getOrDefault(false)
+
     private fun otherProfileApps(): Int = runCatching {
         val la = ctx.getSystemService(LauncherApps::class.java) ?: return 0
         val me = Process.myUserHandle()
@@ -142,7 +159,7 @@ class DeviceScanner(context: Context) : AppSource {
             debuggable = ai.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0,
             allowBackup = ai.flags and ApplicationInfo.FLAG_ALLOW_BACKUP != 0,
             cleartextAllowed = ai.flags and ApplicationInfo.FLAG_USES_CLEARTEXT_TRAFFIC != 0,
-            hasLauncher = pkg in launchable,
+            hasLauncher = pkg in launchable || (!ai.enabled && hasIconWhenOn(pkg)),
             sourceDir = ai.sourceDir,
             splitCount = ai.splitSourceDirs?.size ?: 0,
             splitDirs = ai.splitSourceDirs?.toList() ?: emptyList(),
@@ -203,8 +220,8 @@ class DeviceScanner(context: Context) : AppSource {
             "com.motorola.ccc.ota", "com.lenovo.leos.appstore", "com.amazon.venezia.preinstall"
         )
         private val otherStores = setOf(
-            "org.fdroid.fdroid", "org.fdroid.basic", "com.aurora.store", "com.amazon.venezia", "com.looker.droidify",
-            "com.machiav3lli.fdroid", "dev.imranr.obtainium", "com.apkpure.aegon", "com.uptodown", "in.sunilpaulmathew.izzyondroid",
+            "uk.jj.torusapps", "org.fdroid.fdroid", "org.fdroid.basic", "com.aurora.store", "com.amazon.venezia", "com.looker.droidify",
+            "com.machiav3lli.fdroid", "dev.imranr.obtainium", "dev.imranr.obtainium.fdroid", "app.accrescent.client", "com.apkpure.aegon", "com.uptodown", "in.sunilpaulmathew.izzyondroid",
             "com.android.vending.billing"
         )
         private val packageInstallers = setOf(

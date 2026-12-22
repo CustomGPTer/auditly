@@ -48,13 +48,16 @@ class KeystoreBlobStore(context: Context) : BlobStore {
         c.doFinal(all, 12, all.size - 12)
     }.getOrNull()
 
+    /** If the phone's key store or storage is having trouble, the old file stays; the next check tries again. */
     @Synchronized override fun write(name: String, data: ByteArray) {
-        val c = Cipher.getInstance("AES/GCM/NoPadding")
-        c.init(Cipher.ENCRYPT_MODE, key())
-        val out = c.iv + c.doFinal(data)
-        val tmp = File(dir, "$name.tmp")
-        tmp.writeBytes(out)
-        tmp.renameTo(File(dir, name))
+        runCatching {
+            val c = Cipher.getInstance("AES/GCM/NoPadding")
+            c.init(Cipher.ENCRYPT_MODE, key())
+            val out = c.iv + c.doFinal(data)
+            val tmp = File(dir, "$name.tmp")
+            tmp.writeBytes(out)
+            tmp.renameTo(File(dir, name))
+        }
     }
 
     @Synchronized override fun clear() {
@@ -77,7 +80,11 @@ data class AppSnap(
     val requested: Set<String>, val granted: Set<String>, val trackers: Set<String>?, val launcher: Boolean, val source: InstallSource,
 )
 
-data class Snapshot(val takenAt: Long, val apps: Map<String, AppSnap>)
+data class Snapshot(
+    val takenAt: Long, val apps: Map<String, AppSnap>,
+    /** Which version of the tracker list was used. Results from different lists can't be compared. */
+    val trackerRules: Int = TrackerCatalog.RULES,
+)
 
 enum class ChangeType(val title: String) {
     BASELINE("Started watching"),
@@ -107,10 +114,12 @@ data class ChangeEvent(
 }
 
 object Snapshots {
-    fun of(r: ScanResult, trackers: Map<String, Set<String>>): Snapshot = Snapshot(
+    fun of(r: ScanResult, trackers: Map<String, Set<String>>, before: Snapshot? = null): Snapshot = Snapshot(
         r.scannedAt,
         r.apps.associate { a ->
-            a.packageName to AppSnap(a.label, a.versionName, a.versionCode, a.lastUpdate, a.signer, a.requestedNames, a.grantedNames, trackers[a.packageName], a.hasLauncher, a.source)
+            // If the code can't be read this time, keep what was found last time rather than losing it.
+            val found = trackers[a.packageName] ?: before?.takeIf { it.trackerRules == TrackerCatalog.RULES }?.apps?.get(a.packageName)?.trackers
+            a.packageName to AppSnap(a.label, a.versionName, a.versionCode, a.lastUpdate, a.signer, a.requestedNames, a.grantedNames, found, a.hasLauncher, a.source)
         }
     )
 
@@ -138,7 +147,9 @@ object Snapshots {
             if (on.isNotEmpty()) out += ChangeEvent(now, ChangeType.ACCESS_ON, pkg, n.label, on, risky = on.any(::sensitive))
             val off = (o.granted - n.granted).filter { it in n.requested }.filter(::sensitive).sorted()
             if (off.isNotEmpty()) out += ChangeEvent(now, ChangeType.ACCESS_OFF, pkg, n.label, off)
-            if (o.trackers != null && n.trackers != null) {
+            // Code only changes with an update; anything else is a difference in the check, not in the app.
+            val updated = n.code != o.code || n.updated != o.updated || n.version != o.version
+            if (updated && old.trackerRules == new.trackerRules && o.trackers != null && n.trackers != null) {
                 val ta = (n.trackers - o.trackers).sorted()
                 if (ta.isNotEmpty()) out += ChangeEvent(now, ChangeType.TRACKER_ADDED, pkg, n.label, ta, o.version, n.version)
                 val tr = (o.trackers - n.trackers).sorted()
@@ -158,7 +169,7 @@ object Snapshots {
             v.trackers?.let { put("t", JSONArray(it.toList())) }
             put("h", v.launcher); put("o", v.source.name)
         })
-        return JSONObject().put("at", s.takenAt).put("apps", apps).toString().toByteArray()
+        return JSONObject().put("at", s.takenAt).put("tr", s.trackerRules).put("apps", apps).toString().toByteArray()
     }
 
     fun fromJson(b: ByteArray): Snapshot? = runCatching {
@@ -170,7 +181,7 @@ object Snapshots {
                 o.getJSONArray("r").strings().toSet(), o.getJSONArray("g").strings().toSet(),
                 o.optJSONArray("t")?.strings()?.toSet(), o.optBoolean("h", true),
                 runCatching { InstallSource.valueOf(o.optString("o")) }.getOrDefault(InstallSource.UNKNOWN))
-        })
+        }, j.optInt("tr", 1))
     }.getOrNull()
 
     fun eventsToJson(list: List<ChangeEvent>): ByteArray = JSONArray().apply {
@@ -217,6 +228,6 @@ class Vault(private val store: BlobStore) {
     @Synchronized fun wipe() = store.clear()
 
     companion object {
-        fun versionKey(a: AppEntry): Long = a.versionCode * 31 + a.lastUpdate
+        fun versionKey(a: AppEntry): Long = a.versionCode * 31 + a.lastUpdate + TrackerCatalog.RULES * 1_000_003L
     }
 }
